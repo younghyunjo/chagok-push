@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>차곡</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{color-scheme:light dark;--bg:#faf8f4;--fg:#2b2a27;--sub:#6d6960;--line:#ddd7cb;--card:#fff;--ac:#3f6b52;--on:#fff;--err:#b3402f}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1c1a;--fg:#ece9e2;--sub:#a5a096;--line:#3d3e39;--card:#262725;--ac:#93c2a5;--on:#16211a;--err:#f0917f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 -apple-system,"Apple SD Gothic Neo",sans-serif;word-break:keep-all}
+main{max-width:520px;margin:0 auto;padding:calc(32px + env(safe-area-inset-top)) 20px 48px}
+h1{font-size:22px;margin:0 0 8px}p{margin:0 0 16px;color:var(--sub)}
+a,button{display:block;width:100%;min-height:50px;margin-top:12px;padding:11px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);font:inherit;text-align:center;text-decoration:none}
+.main{background:var(--ac);border-color:var(--ac);color:var(--on);font-weight:600}
+#msg{margin-top:16px}#msg.err{color:var(--err)}[hidden]{display:none}
+</style>
+</head>
+<body><main>
+<h1>차곡</h1>
+<p id="help"></p>
+<a id="open" class="main" hidden>회고 열기</a>
+<button id="on" type="button" hidden>저녁 알림 켜기</button>
+<a id="send" class="main" hidden>차곡에 등록하기</a>
+<button id="copy" type="button" hidden>등록 코드 복사</button>
+<p id="msg" role="status"></p>
+</main>
+<script>
+// 키와 구독 정보는 이 휴대폰에서 만들어 차곡에만 직접 넘긴다. 이 페이지는 어디에도 저장하거나 보내지 않는다.
+var APP='https://script.google.com/macros/s/AKfycbzUd0L19LcfP5Pwvy2zruamvQIP-dNCTEmJSJ6iwu73P-Aq_gJNFIEtJd_CHhBlfRY/exec';
+var $=function(id){return document.getElementById(id)}, code='';
+function say(t,err){$('msg').textContent=t;$('msg').className=err?'err':''}
+function b64(buf){return btoa(String.fromCharCode.apply(null,new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function go(){location.href=APP+'?go=1'}
+var can='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+var installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+var ios=/iPhone|iPad/.test(navigator.userAgent);
+$('open').href=APP+'?go=1';
+if(ios&&!installed)$('help').textContent='공유 버튼 → "홈 화면에 추가"를 누른 다음, 홈 화면에 생긴 차곡을 열어주세요. 알림은 그 안에서만 켤 수 있어요.';
+else if(!can){$('open').hidden=false;$('help').textContent='이 기기에서는 알림을 켤 수 없어요.'}
+else{
+  $('open').hidden=$('on').hidden=false;
+  navigator.serviceWorker.register('sw.js').then(function(){return navigator.serviceWorker.ready}).then(function(r){return r.pushManager.getSubscription()}).then(function(s){
+    $('help').textContent=s?'이 기기는 알림을 받을 준비가 되어 있어요.':'매일 저녁 9시 30분쯤 회고를 알려드려요.';
+    if(s)$('on').textContent='알림 다시 등록하기';
+  }).catch(function(e){say(e.message,true)});
+  navigator.serviceWorker.addEventListener('message',function(e){if(e.data==='go')go()});
+}
+$('on').onclick=function(){
+  say('');
+  // 권한 요청은 누른 즉시 해야 iPhone이 허용 창을 보여준다.
+  Notification.requestPermission().then(function(p){
+    if(p!=='granted')throw new Error('알림이 허용되지 않았어요. iPhone 설정 → 알림 → 차곡에서 켜주세요.');
+    return Promise.all([navigator.serviceWorker.ready,crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign'])]);
+  }).then(function(v){
+    var reg=v[0],pair=v[1];
+    return Promise.all([crypto.subtle.exportKey('jwk',pair.privateKey),crypto.subtle.exportKey('raw',pair.publicKey),reg.pushManager.getSubscription()]).then(function(k){
+      return Promise.resolve(k[2]&&k[2].unsubscribe()).then(function(){
+        return reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:new Uint8Array(k[1])});
+      }).then(function(s){
+        code=b64(new TextEncoder().encode(JSON.stringify({e:s.endpoint,d:k[0].d,x:k[0].x,y:k[0].y})));
+        $('send').href=APP+'#push='+code;
+        $('send').hidden=$('copy').hidden=false;$('on').hidden=$('open').hidden=true;
+        $('help').textContent='한 단계 남았어요. 이 기기를 차곡에 등록해주세요.';
+        say('등록 화면이 안 나오면 코드를 복사해서 차곡의 "저녁 알림 설정"에 붙여넣어요. 코드는 다른 사람에게 보내지 마세요.');
+      });
+    });
+  }).catch(function(e){say(e.message,true)});
+};
+$('copy').onclick=function(){navigator.clipboard.writeText(code).then(function(){say('복사했어요.')},function(){say('복사하지 못했어요. 다시 눌러주세요.',true)})};
+if(/[?&]go=1/.test(location.search)){history.replaceState(null,'','./');go()}
+</script></body></html>
